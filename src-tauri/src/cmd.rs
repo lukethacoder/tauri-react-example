@@ -22,23 +22,7 @@ pub fn ls_test(event: String) -> Option<String> {
 }
 
 pub fn hello_world(event: String) -> String {
-  let output = if cfg!(target_os = "windows") {
-    Command::new("cmd")
-      .args([
-        "/C",
-        format!("echo {}", event.to_string()).as_str(),
-      ])
-      .output()
-      .expect("failed to execute process")
-  } else {
-    Command::new("sh")
-      .arg("-c")
-      .arg(format!("echo {}", event.to_string()).as_str(),)
-      .output()
-      .expect("failed to execute process")
-  };
-  let stdout = String::from_utf8(output.stdout).unwrap();
-  return stdout;  
+  event
 }
 
 pub fn ls(event: String) -> String {
@@ -49,4 +33,22 @@ pub fn ls(event: String) -> String {
     print!("event: {}", event);
   let stdout = String::from_utf8(output.stdout).unwrap();
   return stdout;
+}
+
+#[cfg(test)]
+mod tests {
+  use super::hello_world_test;
+
+  #[test]
+  fn greeting_returns_shell_syntax_as_literal_text() {
+    for input in [
+      "hello & echo should-not-run",
+      "$(echo should-not-run); echo ignored",
+      "%PATH% | echo ignored",
+      "  hello \"Rust\" 🦀\nnext line  ",
+      "",
+    ] {
+      assert_eq!(hello_world_test(input.to_string()), Some(input.to_string()));
+    }
+  }
 }

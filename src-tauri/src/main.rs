@@ -1,7 +1,3 @@
-// Copyright 2019-2021 Tauri Programme within The Commons Conservancy
-// SPDX-License-Identifier: Apache-2.0
-// SPDX-License-Identifier: MIT
-
 #![cfg_attr(
   all(not(debug_assertions), target_os = "windows"),
   windows_subsystem = "windows"
@@ -11,11 +7,13 @@ mod cmd;
 
 use serde::{Deserialize, Serialize};
 use tauri::{
-  api::dialog::ask, http::ResponseBuilder, RunEvent, WindowEvent, GlobalShortcutManager, Manager,
-  CustomMenuItem, Menu, MenuItem, Submenu
+  menu::{Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder},
+  Emitter, Listener, Manager, RunEvent, WindowEvent,
 };
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct Reply {
   data: String,
 }
@@ -33,48 +31,69 @@ struct HttpReply {
 }
 
 #[tauri::command]
-async fn menu_toggle(window: tauri::Window) {
-  window.menu_handle().toggle().unwrap();
+async fn menu_toggle(window: tauri::WebviewWindow) -> tauri::Result<()> {
+  if window.is_menu_visible()? {
+    window.hide_menu()?;
+  } else {
+    window.show_menu()?;
+  }
+  Ok(())
 }
 
 fn main() {
-
   #[allow(unused_mut)]
   let mut app = tauri::Builder::default()
-    .on_page_load(|window, _| {
-      let window_ = window.clone();
+    .plugin(tauri_plugin_dialog::init())
+    .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+    .setup(|app| {
+      app.set_menu(get_menu(app.handle())?)?;
+      app.on_menu_event(|_app, event| {
+        println!("{:?}", event.id());
+      });
+      let window = app.get_webview_window("main").ok_or("main window not found")?;
+      let reply_window = window.clone();
       window.listen("js-event", move |event| {
         println!("got js-event with message '{:?}'", event.payload());
         let reply = Reply {
           data: "something else".to_string(),
         };
-
-        window_
-          .emit("rust-event", Some(&reply))
-          .expect("failed to emit");
+        if let Err(error) = reply_window.emit("rust-event", Some(&reply)) {
+          eprintln!("failed to emit rust-event: {error}");
+        }
       });
+      app
+        .global_shortcut()
+        .on_shortcut("CommandOrControl+1", |app, _, event| {
+          if event.state() == ShortcutState::Pressed {
+            if let Some(window) = app.get_webview_window("main") {
+              window.set_title("New title!").unwrap();
+            }
+          }
+        })?;
+      Ok(())
     })
     .register_uri_scheme_protocol("customprotocol", move |_app_handle, request| {
       if request.method() == "POST" {
         let request: HttpPost = serde_json::from_slice(request.body()).unwrap();
-        return ResponseBuilder::new()
-          .mimetype("application/json")
+        return tauri::http::Response::builder()
+          .header("Content-Type", "application/json")
           .header("Access-Control-Allow-Origin", "*")
           .status(200)
-          .body(serde_json::to_vec(&HttpReply {
-            request,
-            msg: "Hello from rust!".to_string(),
-          })?);
+          .body(
+            serde_json::to_vec(&HttpReply {
+              request,
+              msg: "Hello from rust!".to_string(),
+            })
+            .unwrap(),
+          )
+          .unwrap();
       }
 
-      ResponseBuilder::new()
-        .mimetype("text/html")
+      tauri::http::Response::builder()
+        .header("Content-Type", "text/html")
         .status(404)
         .body(Vec::new())
-    })
-    .menu(get_menu())
-    .on_menu_event(|event| {
-      println!("{:?}", event.menu_item_id());
+        .unwrap()
     })
     .invoke_handler(tauri::generate_handler![
       cmd::hello_world_test,
@@ -87,84 +106,58 @@ fn main() {
   #[cfg(target_os = "macos")]
   app.set_activation_policy(tauri::ActivationPolicy::Regular);
 
-  app.run(|app_handle, e| match e {
-    // Application is ready (triggered only once)
-    RunEvent::Ready => {
-      let app_handle = app_handle.clone();
-      app_handle
-        .global_shortcut_manager()
-        .register("CmdOrCtrl+1", move || {
-          let app_handle = app_handle.clone();
-          let window = app_handle.get_window("main").unwrap();
-          window.set_title("New title!").unwrap();
-        })
-        .unwrap();
-    }
-
+  app.run(|app_handle, e| {
     // Triggered when a window is trying to close
-    RunEvent::WindowEvent {
+    if let RunEvent::WindowEvent {
       label,
-      event: WindowEvent::CloseRequested { api, ..},
+      event: WindowEvent::CloseRequested { api, .. },
       ..
-    } => {
+    } = e {
       let app_handle = app_handle.clone();
-      let window = app_handle.get_window(&label).unwrap();
+      let Some(window) = app_handle.get_webview_window(&label) else {
+        return;
+      };
       // use the exposed close api, and prevent the event loop to close
       api.prevent_close();
       // ask the user if he wants to quit
-      ask(
-        Some(&window),
-        "Tauri API",
-        "Are you sure that you want to close this window?",
-        move |answer| {
+      app_handle
+        .dialog()
+        .message("Are you sure that you want to close this window?")
+        .title("Tauri API")
+        .parent(&window)
+        .buttons(MessageDialogButtons::YesNo)
+        .show(move |answer| {
           if answer {
-            // .close() cannot be called on the main thread
-            std::thread::spawn(move || {
-              app_handle.get_window(&label).unwrap().close().unwrap();
-            });
+            // Destroy directly to avoid triggering another close confirmation.
+            if let Err(error) = window.destroy() {
+              eprintln!("failed to destroy window: {error}");
+            }
           }
-        },
-      );
+        });
     }
-
-    // Keep the event loop running even if all windows are closed
-    // This allow us to catch system tray events when there is no window
-    RunEvent::ExitRequested { api, .. } => {
-      api.prevent_exit();
-    }
-    _ => {}
   })
 }
 
-pub fn get_menu() -> Menu {
-  #[allow(unused_mut)]
-  let mut disable_item =
-    CustomMenuItem::new("disable-menu", "Disable menu").accelerator("CmdOrControl+D");
-  #[allow(unused_mut)]
-  let mut test_item = CustomMenuItem::new("test", "Test").accelerator("CmdOrControl+T");
-  #[cfg(target_os = "macos")]
-  {
-    disable_item = disable_item.native_image(tauri::NativeImage::MenuOnState);
-    test_item = test_item.native_image(tauri::NativeImage::Add);
-  }
-
-  // create a submenu
-  let my_sub_menu = Menu::new().add_item(disable_item);
-
-  let my_app_menu = Menu::new()
-    .add_native_item(MenuItem::Copy)
-    .add_submenu(Submenu::new("Sub menu", my_sub_menu));
-
-  let test_menu = Menu::new()
-    .add_item(CustomMenuItem::new(
-      "selected/disabled",
-      "Selected and disabled",
-    ))
-    .add_native_item(MenuItem::Separator)
-    .add_item(test_item);
-
-  // add all our childs to the menu (order is how they'll appear)
-  Menu::new()
-    .add_submenu(Submenu::new("My app", my_app_menu))
-    .add_submenu(Submenu::new("Other menu", test_menu))
+pub fn get_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+  let disable_item = MenuItemBuilder::with_id("disable-menu", "Disable menu")
+    .accelerator("CmdOrControl+D")
+    .build(app)?;
+  let test_item = MenuItemBuilder::with_id("test", "Test")
+    .accelerator("CmdOrControl+T")
+    .build(app)?;
+  let my_sub_menu = SubmenuBuilder::new(app, "Sub menu")
+    .item(&disable_item)
+    .build()?;
+  let my_app_menu = SubmenuBuilder::new(app, "My app")
+    .copy()
+    .item(&my_sub_menu)
+    .build()?;
+  let test_menu = SubmenuBuilder::new(app, "Other menu")
+    .text("selected/disabled", "Selected and disabled")
+    .separator()
+    .item(&test_item)
+    .build()?;
+  MenuBuilder::new(app)
+    .items(&[&my_app_menu, &test_menu])
+    .build()
 }

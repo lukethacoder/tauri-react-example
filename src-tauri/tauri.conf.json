@@ -1,42 +1,58 @@
 {
-  "package": {
-    "productName": "tauri-react-example",
-    "version": "0.1.0"
-  },
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "tauri-react-example",
+  "version": "0.2.2",
+  "identifier": "com.tauri.react.example.dev",
   "build": {
-    "distDir": "../dist",
-    "devPath": "http://localhost:5173/",
-    "beforeDevCommand": "yarn start",
-    "beforeBuildCommand": "yarn build"
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:5173/",
+    "beforeDevCommand": "pnpm start",
+    "beforeBuildCommand": "pnpm build"
   },
-  "tauri": {
-    "bundle": {
-      "active": true,
-      "identifier": "com.tauri.react.example.dev",
-      "icon": [
-        "../.icons/32x32.png",
-        "../.icons/128x128.png",
-        "../.icons/128x128@2x.png",
-        "../.icons/icon.icns",
-        "../.icons/icon.ico"
-      ]
-    },
-    "allowlist": {
-      "all": true
-    },
+  "bundle": {
+    "active": true,
+    "icon": [
+      "../.icons/32x32.png",
+      "../.icons/128x128.png",
+      "../.icons/128x128@2x.png",
+      "../.icons/icon.icns",
+      "../.icons/icon.ico"
+    ]
+  },
+  "app": {
     "windows": [
       {
+        "label": "main",
         "title": "tauri react example",
         "width": 800,
         "height": 600,
         "resizable": true,
-        "transparent": true,
+        "transparent": false,
         "fullscreen": false,
-        "fileDropEnabled": false
+        "dragDropEnabled": false
       }
     ],
     "security": {
-      "csp": "default-src blob: data: filesystem: ws: wss: http: https: tauri: asset: customprotocol: 'unsafe-eval' 'unsafe-inline' 'self' img-src: 'self'"
+      "csp": {
+        "default-src": "'self'",
+        "script-src": "'self'",
+        "style-src": "'self' 'unsafe-inline'",
+        "img-src": "'self' data: blob:",
+        "connect-src": "ipc: http://ipc.localhost",
+        "object-src": "'none'",
+        "base-uri": "'none'",
+        "frame-src": "'none'"
+      },
+      "devCsp": {
+        "default-src": "'self'",
+        "script-src": "'self' 'unsafe-inline'",
+        "style-src": "'self' 'unsafe-inline'",
+        "img-src": "'self' data: blob:",
+        "connect-src": "'self' ipc: http://ipc.localhost ws://localhost:5173",
+        "object-src": "'none'",
+        "base-uri": "'none'",
+        "frame-src": "'none'"
+      }
     }
   }
 }

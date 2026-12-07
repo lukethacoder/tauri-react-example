@@ -1,6 +1,6 @@
 import React, { FC, useCallback, useState } from 'react'
 
-import { DragDropContext, Droppable, Draggable } from 'react-beautiful-dnd'
+import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd'
 
 // fake data generator
 const getItems = (count: number) =>
@@ -65,6 +65,7 @@ export function DndExample() {
           {(droppableProvided, droppableSnapshot) => (
             <div
               ref={droppableProvided.innerRef}
+              {...droppableProvided.droppableProps}
               style={getListStyle(droppableSnapshot.isDraggingOver)}
             >
               {items.map((item, index) => (
